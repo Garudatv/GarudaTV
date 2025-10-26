@@ -1,0 +1,156 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Garuda TV — News CMS</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+<style>
+  :root{--accent:#c41e3a;--muted:#6b7280}
+  body{font-family:Inter,system-ui;margin:0;background:#f6f7fb;color:#111}
+  .container{max-width:1100px;margin:28px auto;padding:20px}
+  .card{background:#fff;border-radius:10px;box-shadow:0 6px 18px rgba(17,24,39,0.06);padding:18px;margin-bottom:20px}
+  .login-wrap{max-width:420px;margin:40px auto}
+  input,textarea,select{width:100%;padding:10px;border:1px solid #e6e8ee;border-radius:8px;font-size:14px;margin-bottom:12px}
+  button{background:var(--accent);color:#fff;border:none;padding:8px 12px;border-radius:8px;cursor:pointer;margin-top:8px}
+  .ghost{background:transparent;color:var(--accent);border:1px solid #e6e8ee}
+  .nav button.active{background:#ffeef0;color:#b30021}
+  .post-thumb{width:92px;height:64px;border-radius:6px;object-fit:cover}
+  .post-item{display:flex;gap:12px;align-items:flex-start;padding:12px;border:1px solid #f1f5f9;border-radius:10px;margin-bottom:10px}
+  .muted{color:var(--muted);font-size:13px}
+  .small-btn{padding:6px 12px;border-radius:6px;border:none;background:#c41e3a;color:#fff;margin-right:6px;margin-top:6px;cursor:pointer}
+  .form-group{margin-bottom:16px}
+</style>
+</head>
+<body>
+<div class="container"><div id="app"></div></div>
+<script>
+const LS_USERS='garuda_users',LS_POSTS='garuda_posts',LS_CURRENT='garuda_currentUser';
+function rJ(k,d){try{return JSON.parse(localStorage.getItem(k))||d}catch{return d}}
+function wJ(k,v){localStorage.setItem(k,JSON.stringify(v))}
+function gId(p){return p+'-'+Date.now().toString(36)+'-'+Math.random().toString(36).slice(2,8)}
+function fD(t){return new Date(t).toLocaleString()}
+
+/* === Seed admin === */
+function seed(){
+  const users = rJ(LS_USERS, []);
+  const adminIndex = users.findIndex(u => u.role === 'admin');
+  if(adminIndex >= 0){
+    users[adminIndex] = {id:gId('u'),username:'Lokeswar',password:'7416656665',role:'admin'};
+  } else {
+    users.push({id:gId('u'),username:'Lokeswar',password:'7416656665',role:'admin'});
+  }
+  wJ(LS_USERS, users);
+  if(!rJ(LS_POSTS,null)) wJ(LS_POSTS,[]);
+}
+seed();
+
+let S={users:rJ(LS_USERS,[]),posts:rJ(LS_POSTS,[]),cur:rJ(LS_CURRENT,null),view:'posts'};
+function sU(){wJ(LS_USERS,S.users)}function sP(){wJ(LS_POSTS,S.posts)}function sC(){wJ(LS_CURRENT,S.cur)}
+const app=document.getElementById('app');
+
+function login(u,p){const x=S.users.find(e=>e.username===u&&e.password===p);if(!x)return{ok:!1,msg:'Invalid'};S.cur={id:x.id,username:x.username,role:x.role};sC();return{ok:!0}}
+function logout(){S.cur=null;sC();render()}
+
+function addUser(u,p,r){if(!u||!p)return alert('Missing');if(S.users.some(x=>x.username===u))return alert('User exists');S.users.push({id:gId('u'),username:u,password:p,role:r});sU();render()}
+function delUser(id){if(S.cur.id===id)return alert('Cannot delete yourself');S.users=S.users.filter(u=>u.id!==id);sU();render()}
+function chPass(id,np){const u=S.users.find(x=>x.id===id);if(!u)return alert('Not found');u.password=np;sU();alert('Changed')}
+
+function createPost(t,b,img){if(!t||!b)return alert('Missing');S.posts.unshift({id:gId('p'),title:t,body:b,thumbnail:img||null,author:S.cur.username,authorId:S.cur.id,createdAt:Date.now(),views:0});sP();S.view='posts';render()}
+function delPost(id){S.posts=S.posts.filter(p=>p.id!==id);sP();render()}
+
+function el(t,a={},...c){const e=document.createElement(t);for(const k in a){if(k.startsWith('on'))e.addEventListener(k.slice(2),a[k]);else if(k==='class')e.className=a[k];else e.setAttribute(k,a[k])}c.flat().forEach(x=>e.append(x.nodeType?x:document.createTextNode(x)));return e}
+
+function render(){app.innerHTML='';!S.cur?app.append(loginV()):app.append(dash())}
+function loginV(){return el('div',{class:'card login-wrap'},el('h1',{},'Garuda TV Login'),
+  el('input',{id:'u',placeholder:'Username'}),el('input',{id:'p',type:'password',placeholder:'Password'}),
+  el('button',{onclick:()=>{const r=login(u.value,p.value);if(!r.ok)return alert(r.msg);render();}},'Login'))}
+
+function dash(){
+  const side=el('div',{class:'card'},
+    nav('Create','create'),nav('All Posts','posts'),
+    S.cur.role==='admin'?nav('Manage Users','users'):null
+  );
+  const cont=el('div',{class:'card'},content());
+  return el('div',{},
+    el('h2',{},'Garuda TV — '+S.cur.username),
+    side,cont,
+    el('button',{class:'ghost',onclick:logout,style:'margin-top:10px'},'Logout')
+  )
+}
+
+function nav(t,v){return el('button',{class:S.view===v?'active':'',onclick:()=>{S.view=v;render()}},t)}
+function content(){if(S.view==='create')return createV();if(S.view==='users')return usersV();return postsV()}
+
+function createV(){
+  const t=el('input',{placeholder:'Title',class:'form-group'});
+  const b=el('textarea',{placeholder:'Body',class:'form-group',rows:6});
+  const f=el('input',{type:'file',accept:'image/*',class:'form-group'});let img=null;
+  f.onchange=e=>{const file=e.target.files[0];if(!file)return;const r=new FileReader();r.onload=()=>img=r.result;r.readAsDataURL(file)};
+  return el('div',{},t,b,f,el('button',{onclick:()=>createPost(t.value,b.value,img)},'Publish'))
+}
+
+function postsV(){
+  const list=el('div');
+  if(!S.posts.length)return el('p',{},'No posts yet');
+  S.posts.forEach(p=>{
+    const v=el('div',{class:'post-item'},
+      p.thumbnail?el('img',{src:p.thumbnail,class:'post-thumb'}):'',
+      el('div',{style:'flex:1'},
+        el('b',{},p.title),
+        el('div',{class:'muted'},`${p.author} • ${fD(p.createdAt)} • ${p.views||0} views`)
+      ),
+      el('div',{style:'display:flex;flex-direction:column;'},
+        el('button',{class:'small-btn',onclick:()=>openPost(p)},'Read'),
+        el('button',{class:'small-btn',onclick:()=>printPDF(p)},'Print PDF'),
+        (S.cur.role==='admin'||S.cur.username===p.author)?el('button',{class:'small-btn',onclick:()=>delPost(p.id)},'Delete'):null
+      )
+    );
+    list.append(v)
+  });
+  return el('div',{},el('h2',{},'All Posts'),list)
+}
+
+function usersV(){
+  const list=el('div',{style:'margin-bottom:20px'});
+  S.users.forEach(u=>{
+    list.append(el('div',{style:'margin-bottom:8px'},u.username+' ('+u.role+') ',
+      el('button',{class:'small-btn',onclick:()=>{const np=prompt('New pass');if(np)chPass(u.id,np)}},'Change Pass'),
+      el('button',{class:'small-btn',onclick:()=>delUser(u.id)},'Delete')
+    ))
+  });
+  const uI=el('input',{placeholder:'Username',class:'form-group'}),pI=el('input',{placeholder:'Password',class:'form-group'}),rI=el('select',{class:'form-group'},el('option',{value:'reporter'},'reporter'),el('option',{value:'admin'},'admin'));
+  return el('div',{},list,uI,pI,rI,el('button',{onclick:()=>addUser(uI.value,pI.value,rI.value)},'Add User'))
+}
+
+function openPost(p){
+  p.views=(p.views||0)+1;sP();
+  const o=el('div',{style:'position:fixed;inset:0;background:#0008;display:flex;align-items:center;justify-content:center;z-index:9'}),
+    c=el('div',{class:'card',style:'max-width:760px;width:95%'},
+      el('h2',{},p.title),
+      p.thumbnail?el('img',{src:p.thumbnail,style:'width:100%;border-radius:8px;margin-bottom:8px'}):'',
+      el('div',{style:'white-space:pre-wrap;margin-top:8px'},p.body),
+      el('div',{class:'muted'},`by ${p.author} • ${fD(p.createdAt)} • ${p.views} views`),
+      el('button',{class:'small-btn',onclick:()=>document.body.removeChild(o)},'Close')
+    );
+  o.append(c);document.body.append(o)
+}
+
+async function printPDF(p){
+  const { jsPDF } = window.jspdf;
+  const pdf = new jsPDF();
+  const logoBase64 = "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD..."; 
+  pdf.addImage(logoBase64,'JPEG',10,10,20,20);
+  pdf.setFontSize(18);pdf.text('GARUDA TV NEWS',40,20);
+  pdf.setFontSize(16);pdf.text(p.title,10,40);
+  pdf.setFontSize(12);pdf.text(`By ${p.author} • ${fD(p.createdAt)} • ${p.views||0} views`,10,48);
+  pdf.setFontSize(12);
+  let y=60;const lines=pdf.splitTextToSize(p.body,180);
+  lines.forEach(l=>{if(y>270){pdf.addPage();y=20}pdf.text(l,10,y);y+=7});
+  pdf.save(`GarudaTV_${p.title.replace(/\s+/g,'_')}.pdf`);
+}
+
+render();
+</script>
+</body>
+</html>
