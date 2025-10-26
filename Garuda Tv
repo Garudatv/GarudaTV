@@ -1,0 +1,209 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Garuda TV</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+<style>
+:root{
+  --accent: #c41e3a; /* red for buttons and highlights */
+  --bg: #1e3a8a;     /* blue background */
+  --text: #ffffff;   /* white text */
+  --muted: #d1d5db;  /* light gray for secondary text */
+}
+*{box-sizing:border-box}
+body{font-family:Inter,system-ui,Arial,sans-serif;margin:0;background:var(--bg);color:var(--text)}
+.wrap{max-width:1200px;margin:18px auto;padding:18px;min-height:100vh}
+.card{background:#0f172a;border-radius:12px;box-shadow:0 8px 30px rgba(0,0,0,0.3);padding:16px;margin-bottom:16px;color:var(--text)}
+.login-card{max-width:480px;margin:50px auto;padding:28px;text-align:center}
+input,textarea,select,button{font-family:inherit;font-size:14px}
+input,textarea,select{width:100%;padding:10px;margin-bottom:12px;border-radius:8px;border:1px solid var(--accent);background:#1e3a8a;color:var(--text)}
+button{cursor:pointer;border:none;border-radius:8px;padding:8px 12px;background:var(--accent);color:var(--text)}
+button.ghost{background:transparent;color:var(--accent);border:1px solid var(--accent)}
+.menu-btn{display:block;width:100%;background:var(--accent);color:var(--text);padding:10px;border-radius:8px;border:none;text-align:left;margin-bottom:12px;font-weight:600}
+.menu-item{display:block;width:100%;text-align:left;padding:10px;border-radius:8px;border:none;background:transparent;margin-bottom:8px;cursor:pointer;color:var(--accent)}
+.menu-item:hover{background: rgba(196,30,58,0.2);}
+.btn-sm{padding:6px 10px;border-radius:6px}
+.btn-red{background:#c41e3a;color:#fff}
+.layout{display:flex;gap:18px;align-items:flex-start}
+.sidebar{width:240px;flex-shrink:0}
+.content{flex:1;min-width:300px}
+.post-item{display:flex;gap:12px;align-items:flex-start;padding:12px;border:1px solid rgba(255,255,255,0.1);border-radius:10px;margin-bottom:10px;background:#0f172a}
+.preview{width:120px;height:80px;object-fit:cover;border-radius:8px;border:1px solid var(--accent)}
+.muted{color:var(--muted);font-size:13px}
+.rich{min-height:160px;border:1px solid var(--accent);border-radius:8px;padding:10px;overflow:auto;background:#0f172a;color:var(--text);margin-bottom:12px}
+.drag{border:2px dashed var(--accent);padding:18px;border-radius:8px;color:var(--accent);text-align:center;cursor:pointer;margin-bottom:12px;background:#0f172a}
+.search{padding:8px;border-radius:8px;border:1px solid var(--accent);margin-bottom:12px;width:100%;background:#1e3a8a;color:var(--text)}
+.welcome-overlay{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;background:linear-gradient(180deg,rgba(28,58,139,0.95),rgba(28,58,139,0.88));z-index:9999;flex-direction:column;color:white}
+.welcome-card{background:transparent;padding:20px;border-radius:12px;text-align:center}
+.welcome-title{font-size:28px;font-weight:700;margin-bottom:8px;letter-spacing:0.4px}
+@media (max-width:800px){ .layout{flex-direction:column}.sidebar{width:100%} .welcome-title{font-size:22px} }
+</style>
+</head>
+<body>
+<div id="app" class="wrap"></div>
+<script>
+// =================== Config ===================
+const LOGO_PATH = '/mnt/data/garuda tv.jpeg';
+const LS_USERS='garuda_users', LS_POSTS='garuda_posts', LS_CURRENT='garuda_currentUser';
+function rJ(k,d){ try{ return JSON.parse(localStorage.getItem(k)) ?? d } catch(e){ return d } }
+function wJ(k,v){ localStorage.setItem(k, JSON.stringify(v)) }
+function idGen(pref='id'){ return pref+'-'+Date.now().toString(36)+'-'+Math.random().toString(36).slice(2,8) }
+function fmtDate(t){ return new Date(t).toLocaleString() }
+// =================== Seed Admin ===================
+function seedAdmin(){
+  const users = rJ(LS_USERS, []);
+  const adminIdx = users.findIndex(u=>u.role==='admin');
+  const admin = { id:idGen('u'), username:'Garuda_vahana', password:'Garuda', role:'admin' };
+  if(adminIdx >= 0){ users[adminIdx].role='admin'; if(!users[adminIdx].username) users[adminIdx].username=admin.username; if(!users[adminIdx].password) users[adminIdx].password=admin.password;}
+  else users.push(admin);
+  wJ(LS_USERS, users);
+  if(rJ(LS_POSTS,null)===null) wJ(LS_POSTS, []);
+}
+seedAdmin();
+// =================== App State ===================
+let S={users:rJ(LS_USERS,[]), posts:rJ(LS_POSTS,[]), current:rJ(LS_CURRENT,null), view:'posts', menuOpen:false, uploadPreview:null, search:''};
+function saveUsers(){ wJ(LS_USERS,S.users); S.users=rJ(LS_USERS,[]);}
+function savePosts(){ wJ(LS_POSTS,S.posts); S.posts=rJ(LS_POSTS,[]);}
+function saveCurrent(){ wJ(LS_CURRENT,S.current); S.current=rJ(LS_CURRENT,null);}
+// =================== DOM Helper ===================
+function el(tag,attrs={},...children){
+  const e=document.createElement(tag);
+  for(const k in attrs){
+    if(k.startsWith('on') && typeof attrs[k]==='function') e.addEventListener(k.slice(2),attrs[k]);
+    else if(k==='class') e.className=attrs[k];
+    else e.setAttribute(k,attrs[k]);
+  }
+  children.flat().forEach(ch=>{ if(ch===null||ch===undefined) return; if(typeof ch==='string'||typeof ch==='number') e.appendChild(document.createTextNode(ch)); else e.appendChild(ch); });
+  return e;
+}
+// =================== Render ===================
+const root = document.getElementById('app');
+function render(){ root.innerHTML=''; if(!S.current) root.appendChild(loginView()); else root.appendChild(dashboardView());}
+// =================== Auth ===================
+function login(username,password){
+  const u=S.users.find(x=>x.username===username && x.password===password);
+  if(!u) return {ok:false,msg:'Invalid username or password'};
+  S.current={id:u.id,username:u.username,role:u.role};
+  saveCurrent();
+  if(u.role==='admin') showWelcome(u.username);
+  setTimeout(()=>{S.users=rJ(LS_USERS,[]);S.posts=rJ(LS_POSTS,[]);render();},200);
+  return {ok:true};
+}
+function logout(){S.current=null; saveCurrent(); render();}
+// =================== Views ===================
+function loginView(){
+  const card=el('div',{class:'card login-card'},
+    el('h2',{},'Garuda TV'),
+    el('div',{class:'muted',style:'margin-bottom:12px'},'Login to manage Garuda TV'),
+    el('input',{placeholder:'Username',id:'login-user',autocomplete:'username'}),
+    el('input',{placeholder:'Password',type:'password',id:'login-pass',autocomplete:'current-password'}),
+    el('button',{onclick:()=>{const u=document.getElementById('login-user').value.trim(); const p=document.getElementById('login-pass').value; const r=login(u,p); if(!r.ok) return alert(r.msg);}},'Login'),
+    el('div',{class:'muted',style:'margin-top:12px'},'If admin account is lost, tell me privately to reseed credentials.')
+  );
+  return card;
+}
+function dashboardView(){
+  const layout=el('div',{class:'layout'});
+  const sidebar=el('div',{class:'sidebar'});
+  const menuBtn=el('button',{class:'menu-btn',onclick:()=>{S.menuOpen=!S.menuOpen;render();}},'☰ Menu');
+  sidebar.appendChild(menuBtn);
+  if(S.menuOpen){
+    sidebar.appendChild(el('button',{class:'menu-item',onclick:()=>{S.view='create';S.menuOpen=false;render();}},'Add Post'));
+    sidebar.appendChild(el('button',{class:'menu-item',onclick:()=>{S.view='users';S.menuOpen=false;render();}},'Add Users'));
+    sidebar.appendChild(el('button',{class:'menu-item',onclick:()=>{S.view='posts';S.menuOpen=false;render();}},'All Posts'));
+    sidebar.appendChild(el('button',{class:'menu-item',onclick:()=>{exportAllPDF();}},'Export All Posts PDF'));
+    sidebar.appendChild(el('button',{class:'menu-item',onclick:()=>{logout();}},'Logout'));
+  }
+  const content=el('div',{class:'content'});
+  const header=el('div',{class:'card'},el('div',{style:'display:flex;justify-content:space-between;align-items:center'},el('div',{},el('h3',{},`Garuda TV — ${S.current.username}`),el('div',{class:'muted'},`Role: ${S.current.role}`)),el('div',{},el('button',{class:'btn-sm',onclick:()=>{S.view='create';render();}},'New Post'),el('button',{class:'btn-sm',onclick:()=>{S.view='users';render();}},'Users'),el('button',{class:'btn-sm',onclick:()=>{S.view='posts';render();}},'Posts'))));
+  content.appendChild(header);
+  if(S.view==='create') content.appendChild(createPostView());
+  else if(S.view==='users') content.appendChild(usersView());
+  else content.appendChild(postsView());
+  layout.appendChild(sidebar);
+  layout.appendChild(content);
+  return layout;
+}
+// =================== Create Post ===================
+function createPostView(){
+  const card=el('div',{class:'card'});
+  card.appendChild(el('h3',{},'Create Post'));
+  const title=el('input',{placeholder:'Title'});
+  const editor=el('div',{contentEditable:true,class:'rich'},'Write your story here...');
+  const drag=el('div',{class:'drag'},'Click or drag image here to upload');
+  const fileInput=el('input',{type:'file',accept:'image/*',style:'display:none'});
+  const preview=el('div',{style:'margin-bottom:12px'});
+  function setPreview(dataUrl){S.uploadPreview=dataUrl; preview.innerHTML=''; if(dataUrl) preview.appendChild(el('img',{src:dataUrl,class:'preview'}));}
+  fileInput.addEventListener('change',e=>{const f=e.target.files&&e.target.files[0]; if(!f) return; const r=new FileReader(); r.onload=()=>setPreview(r.result); r.readAsDataURL(f);});
+  drag.addEventListener('click',()=>fileInput.click());
+  drag.addEventListener('dragover',e=>{e.preventDefault();drag.style.background='#0f1e50';});
+  drag.addEventListener('dragleave',e=>{drag.style.background='';});
+  drag.addEventListener('drop',e=>{e.preventDefault();drag.style.background=''; const f=e.dataTransfer.files&&e.dataTransfer.files[0]; if(f){const r=new FileReader();r.onload=()=>setPreview(r.result);r.readAsDataURL(f);}});
+  const publish=el('button',{onclick:()=>{const t=title.value.trim(); const b=editor.innerHTML.trim(); if(!t||!b) return alert('Title and body required'); const post={id:idGen('p'),title:t,body:b,thumbnail:S.uploadPreview||null,author:S.current.username,authorId:S.current.id,createdAt:Date.now(),views:0}; S.posts.unshift(post); savePosts(); title.value=''; editor.innerHTML=''; S.uploadPreview=null; preview.innerHTML=''; S.view='posts'; render();}},'Publish');
+  card.append(title,editor,drag,fileInput,preview,publish);
+  return card;
+}
+// =================== Posts View ===================
+function postsView(){
+  const card=el('div',{class:'card'});
+  card.appendChild(el('h3',{},'All Posts'));
+  const search=el('input',{class:'search',placeholder:'Search posts...',value:S.search,oninput:(e)=>{S.search=e.target.value.toLowerCase();render();}});
+  card.appendChild(search);
+  const list=el('div',{});
+  const filtered=S.posts.filter(p=>{if(!S.search) return true; const s=S.search; return (p.title&&p.title.toLowerCase().includes(s))||(p.body&&p.body.toLowerCase().includes(s))||(p.author&&p.author.toLowerCase().includes(s));});
+  if(filtered.length===0) list.appendChild(el('p',{class:'muted'},'No posts found'));
+  filtered.forEach(p=>{const thumb=p.thumbnail?el('img',{src:p.thumbnail,class:'preview'}):null; const meta=el('div',{style:'flex:1'},el('b',{},p.title),el('div',{class:'muted'},`${p.author} • ${fmtDate(p.createdAt)} • ${p.views||0} views`)); const actions=el('div',{style:'display:flex;flex-direction:column;align-items:flex-end'}, el('button',{class:'btn-sm btn-red',onclick:()=>openPost(p)},'Read'),el('button',{class:'btn-sm btn-red',onclick:()=>printPostPDF(p)},'Print PDF'), (S.current.role==='admin'||S.current.username===p.author)?el('button',{class:'btn-sm btn-red',onclick:()=>{if(confirm('Delete this post?')) deletePost(p.id);}},'Delete'):null); const item=el('div',{class:'post-item'},thumb,meta,actions); list.appendChild(item);});
+  card.appendChild(list); return card;
+}
+// =================== Users View ===================
+function usersView(){
+  const card=el('div',{class:'card'});
+  card.appendChild(el('h3',{},'Users'));
+  const search=el('input',{class:'search',placeholder:'Search users...',value:S.search,oninput:(e)=>{S.search=e.target.value.toLowerCase();render();}});
+  card.appendChild(search);
+  const list=el('div',{});
+  const filtered=S.users.filter(u=>!S.search||u.username.toLowerCase().includes(S.search));
+  filtered.forEach(u=>{const actions=el('div',{}, el('button',{class:'btn-sm btn-red',onclick:()=>{const np=prompt('New password for '+u.username); if(np) changePass(u.id,np);}},'Change Pass'),(S.current.id!==u.id)?el('button',{class:'btn-sm btn-red',onclick:()=>{if(confirm('Delete user '+u.username+'?')) deleteUser(u.id);}},'Delete'):null); list.appendChild(el('div',{class:'post-item'},el('b',{},u.username),el('div',{class:'muted'},u.role),actions));});
+  // add new user
+  const uname=el('input',{placeholder:'New username'}); const upass=el('input',{placeholder:'Password'}); const urole=el('select',{},el('option',{value:'reporter'},'Reporter'),el('option',{value:'admin'},'Admin')); const addBtn=el('button',{onclick:()=>{const n=uname.value.trim(),p=upass.value.trim(),r=urole.value; if(!n||!p) return alert('Username and password required'); S.users.push({id:idGen('u'),username:n,password:p,role:r}); saveUsers(); uname.value=''; upass.value=''; render();}},'Add User'); card.append(list,uname,upass,urole,addBtn); return card;
+}
+// =================== Post actions ===================
+function openPost(p){p.views=(p.views||0)+1; savePosts(); render();}
+function deletePost(id){S.posts=S.posts.filter(p=>p.id!==id); savePosts(); render();}
+function deleteUser(id){S.users=S.users.filter(u=>u.id!==id); saveUsers(); render();}
+function changePass(id,np){const u=S.users.find(x=>x.id===id); if(u){u.password=np; saveUsers(); render();}}
+// =================== PDF ===================
+function printPostPDF(p){
+  const { jsPDF } = window.jspdf;
+  const doc = new jsPDF();
+  if(p.thumbnail) doc.addImage(p.thumbnail,'JPEG',15,15,180,80);
+  doc.setFontSize(22); doc.setTextColor(196,30,58); doc.text(p.title,15,110);
+  doc.setFontSize(14); doc.setTextColor(255,255,255);
+  doc.text(stripTags(p.body),15,125,{maxWidth:180});
+  doc.save(p.title+'.pdf');
+}
+function exportAllPDF(){
+  const { jsPDF } = window.jspdf;
+  const doc = new jsPDF();
+  let y=15;
+  S.posts.forEach(p=>{
+    if(y>250){doc.addPage(); y=15;}
+    if(p.thumbnail) doc.addImage(p.thumbnail,'JPEG',15,y,180,80); y+=90;
+    doc.setFontSize(20); doc.setTextColor(196,30,58); doc.text(p.title,15,y); y+=10;
+    doc.setFontSize(12); doc.setTextColor(255,255,255);
+    doc.text(stripTags(p.body),15,y,{maxWidth:180}); y+=40;
+  });
+  doc.save('GarudaTV_Posts.pdf');
+}
+function stripTags(str){ const d=document.createElement('div'); d.innerHTML=str; return d.textContent||d.innerText||'';}
+// =================== Welcome Overlay ===================
+function showWelcome(name){
+  const overlay=el('div',{class:'welcome-overlay'},el('div',{class:'welcome-card'},el('img',{src:LOGO_PATH,style:'width:80px;height:auto;margin-bottom:12px'}),el('div',{class:'welcome-title'},`Welcome, ${name}!`),el('div',{},'You are logged in as Admin'))); document.body.appendChild(overlay);
+  setTimeout(()=>overlay.remove(),3000);
+}
+render();
+</script>
+</body>
+</html>
